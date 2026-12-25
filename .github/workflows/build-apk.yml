@@ -1,51 +1,10 @@
 
-name: Build Android APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Setup Java 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      # Generate missing Android project files
-      - name: Generate Android project
+      - name: Configure Android SDK and Desugaring
         run: |
           set -e
-          flutter create --platforms=android .
-          test -d android/app
 
-      # Install Flutter packages
-      - name: Install dependencies
-        run: flutter pub get
+          sdkmanager "platforms;android-36"
 
-      # Enable Core Library Desugaring
-      - name: Configure Android Desugaring
-        run: |
-          set -e
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -62,6 +21,26 @@ jobs:
 
           text = gradle.read_text()
 
+          # Upgrade compileSdk to Android API 36
+          if gradle.suffix == ".kts":
+              text, count = re.subn(
+                  r'compileSdk\s*=\s*(?:flutter\.compileSdkVersion|\d+)',
+                  'compileSdk = 36',
+                  text,
+                  count=1
+              )
+          else:
+              text, count = re.subn(
+                  r'compileSdkVersion\s+(?:flutter\.compileSdkVersion|\d+)',
+                  'compileSdkVersion 36',
+                  text,
+                  count=1
+              )
+
+          if count == 0:
+              raise SystemExit("ERROR: compileSdk setting not found")
+
+          # Enable Core Library Desugaring
           if gradle.suffix == ".kts":
               enabled = "isCoreLibraryDesugaringEnabled = true"
               dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
@@ -70,10 +49,9 @@ jobs:
               dependency = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
 
           if enabled not in text:
-              pattern = r"compileOptions\s*\{"
               text, count = re.subn(
-                  pattern,
-                  lambda m: m.group(0) + "\n        " + enabled,
+                  r'compileOptions\s*\{',
+                  lambda m: m.group(0) + '\n        ' + enabled,
                   text,
                   count=1
               )
@@ -81,43 +59,18 @@ jobs:
                   raise SystemExit("ERROR: compileOptions block not found")
 
           if dependency not in text:
-              pattern = r"dependencies\s*\{"
               text, count = re.subn(
-                  pattern,
-                  lambda m: m.group(0) + "\n    " + dependency,
+                  r'dependencies\s*\{',
+                  lambda m: m.group(0) + '\n    ' + dependency,
                   text,
                   count=1
               )
               if count == 0:
-                  text += "\n\ndependencies {\n    " + dependency + "\n}\n"
+                  text += '\n\ndependencies {\n    ' + dependency + '\n}\n'
 
           gradle.write_text(text)
 
-          print("Gradle file:", gradle)
-          print("Desugaring successfully configured")
+          print("Gradle:", gradle)
+          print("compileSdk: 36")
+          print("Desugaring: enabled")
           PY
-
-      # Remove obsolete Flutter sample test
-      - name: Remove outdated sample test
-        run: rm -f test/widget_test.dart
-
-      # Analyze Dart source
-      - name: Analyze project
-        run: flutter analyze --no-fatal-infos
-
-      # Run project tests
-      - name: Run tests
-        run: flutter test
-
-      # Build Android release APK
-      - name: Build release APK
-        run: flutter build apk --release
-
-      # Upload generated APK
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: ROSE-NOTE-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
-          retention-days: 14
