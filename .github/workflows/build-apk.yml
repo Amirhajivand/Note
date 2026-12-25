@@ -13,7 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
 
     steps:
       - name: Checkout source
@@ -31,12 +31,21 @@ jobs:
           channel: stable
           cache: true
 
-      
-
-      - name: Enable Android Core Library Desugaring
+      # Generate missing Android project files
+      - name: Generate Android project
         run: |
           set -e
+          flutter create --platforms=android .
+          test -d android/app
 
+      # Install Flutter packages
+      - name: Install dependencies
+        run: flutter pub get
+
+      # Enable Core Library Desugaring
+      - name: Configure Android Desugaring
+        run: |
+          set -e
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -46,14 +55,14 @@ jobs:
               Path("android/app/build.gradle"),
           ]
 
-          file = next((p for p in candidates if p.exists()), None)
+          gradle = next((p for p in candidates if p.is_file()), None)
 
-          if file is None:
-              raise SystemExit("ERROR: Android app Gradle file not found")
+          if gradle is None:
+              raise SystemExit("ERROR: App Gradle file not found")
 
-          text = file.read_text()
+          text = gradle.read_text()
 
-          if file.suffix == ".kts":
+          if gradle.suffix == ".kts":
               enabled = "isCoreLibraryDesugaringEnabled = true"
               dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
           else:
@@ -80,29 +89,31 @@ jobs:
                   count=1
               )
               if count == 0:
-                  raise SystemExit("ERROR: dependencies block not found")
+                  text += "\n\ndependencies {\n    " + dependency + "\n}\n"
 
-          file.write_text(text)
-          print("SUCCESS:", file)
-          print("Desugaring enabled")
+          gradle.write_text(text)
+
+          print("Gradle file:", gradle)
+          print("Desugaring successfully configured")
           PY
 
-
-      - name: Install dependencies
-        run: flutter pub get
-
+      # Remove obsolete Flutter sample test
       - name: Remove outdated sample test
         run: rm -f test/widget_test.dart
 
+      # Analyze Dart source
       - name: Analyze project
         run: flutter analyze --no-fatal-infos
 
+      # Run project tests
       - name: Run tests
         run: flutter test
 
+      # Build Android release APK
       - name: Build release APK
         run: flutter build apk --release
 
+      # Upload generated APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
