@@ -32,19 +32,60 @@ jobs:
           cache: true
 
       
+
       - name: Enable Android Core Library Desugaring
         run: |
           set -e
-          FILE="android/app/build.gradle.kts"
 
-          test -f "$FILE"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
 
-          sed -i '/compileOptions {/a\        isCoreLibraryDesugaringEnabled = true' "$FILE"
+          candidates = [
+              Path("android/app/build.gradle.kts"),
+              Path("android/app/build.gradle"),
+          ]
 
-          sed -i '/dependencies {/a\    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")' "$FILE"
+          file = next((p for p in candidates if p.exists()), None)
 
-          grep -n "isCoreLibraryDesugaringEnabled" "$FILE"
-          grep -n "desugar_jdk_libs" "$FILE"
+          if file is None:
+              raise SystemExit("ERROR: Android app Gradle file not found")
+
+          text = file.read_text()
+
+          if file.suffix == ".kts":
+              enabled = "isCoreLibraryDesugaringEnabled = true"
+              dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+          else:
+              enabled = "coreLibraryDesugaringEnabled true"
+              dependency = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+
+          if enabled not in text:
+              pattern = r"compileOptions\s*\{"
+              text, count = re.subn(
+                  pattern,
+                  lambda m: m.group(0) + "\n        " + enabled,
+                  text,
+                  count=1
+              )
+              if count == 0:
+                  raise SystemExit("ERROR: compileOptions block not found")
+
+          if dependency not in text:
+              pattern = r"dependencies\s*\{"
+              text, count = re.subn(
+                  pattern,
+                  lambda m: m.group(0) + "\n    " + dependency,
+                  text,
+                  count=1
+              )
+              if count == 0:
+                  raise SystemExit("ERROR: dependencies block not found")
+
+          file.write_text(text)
+          print("SUCCESS:", file)
+          print("Desugaring enabled")
+          PY
 
 
       - name: Install dependencies
