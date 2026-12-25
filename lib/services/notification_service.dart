@@ -64,5 +64,7 @@ class NotificationService {
     );
   }
 
-  Future<void> cancel(int id) => _plugin.cancel(id);
+  Future<void> cancel(int id) async {
+    await _plugin.cancel(id);
+  }
 }
