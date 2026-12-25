@@ -43,7 +43,22 @@ jobs:
       - name: Configure Android SDK and Desugaring
         run: |
           set -e
-          sdkmanager "platforms;android-36"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Android SDK: $SDK_ROOT"
+
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager executable not found"
+            find "$SDK_ROOT" -maxdepth 6 -name sdkmanager -print 2>/dev/null || true
+            exit 1
+          fi
+
+          echo "Using: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses || true
+          "$SDKMANAGER" "platforms;android-36"
 
           python3 - <<'PY'
           from pathlib import Path
@@ -62,7 +77,7 @@ jobs:
           text = gradle.read_text()
 
           if gradle.suffix == ".kts":
-              text, n = re.subn(
+              text, count = re.subn(
                   r'compileSdk\s*=\s*(?:flutter\.compileSdkVersion|\d+)',
                   'compileSdk = 36',
                   text,
@@ -71,7 +86,7 @@ jobs:
               enabled = "isCoreLibraryDesugaringEnabled = true"
               dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
           else:
-              text, n = re.subn(
+              text, count = re.subn(
                   r'compileSdkVersion\s+(?:flutter\.compileSdkVersion|\d+)',
                   'compileSdkVersion 36',
                   text,
@@ -80,31 +95,34 @@ jobs:
               enabled = "coreLibraryDesugaringEnabled true"
               dependency = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
 
-          if n == 0:
+          if count == 0:
               raise SystemExit("ERROR: compileSdk setting not found")
 
           if enabled not in text:
-              text, n = re.subn(
+              text, count = re.subn(
                   r'compileOptions\s*\{',
                   lambda m: m.group(0) + '\n        ' + enabled,
                   text,
                   count=1
               )
-              if n == 0:
+              if count == 0:
                   raise SystemExit("ERROR: compileOptions block not found")
 
           if dependency not in text:
               if re.search(r'dependencies\s*\{', text):
-                  text, n = re.subn(
+                  text, count = re.subn(
                       r'dependencies\s*\{',
                       lambda m: m.group(0) + '\n    ' + dependency,
                       text,
                       count=1
                   )
+                  if count == 0:
+                      raise SystemExit("ERROR: dependencies block not found")
               else:
                   text += '\n\ndependencies {\n    ' + dependency + '\n}\n'
 
           gradle.write_text(text)
+
           print("SUCCESS:", gradle)
           print("compileSdk = 36")
           print("Desugaring enabled")
