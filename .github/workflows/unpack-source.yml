@@ -19,7 +19,6 @@ jobs:
         run: |
           set -e
           ZIP="ROSE-NOTE-GITHUB-SOURCE.zip"
-
           test -f "$ZIP"
 
           mkdir -p /tmp/rose-note
@@ -31,6 +30,7 @@ jobs:
           rsync -a \
             --exclude='.git/' \
             --exclude='__pycache__/' \
+            --exclude='.github/workflows/' \
             "$SOURCE/" ./
 
           rm "$ZIP"
@@ -43,7 +43,6 @@ jobs:
           git add -A
 
           if ! git diff --cached --quiet; then
-            git commit -m "Install complete ROSE NOTE source"
+            git commit -m "Install ROSE NOTE source"
             git push
           fi
-          
